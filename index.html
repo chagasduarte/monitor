@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor do servidor</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --muted: #6b7280;
+    --line: #e5e7eb; --track: #eef0f3;
+    --ok: #10b981; --warn: #f59e0b; --bad: #ef4444;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #171a21; --text: #e8eaed; --muted: #8b93a1;
+      --line: #252a33; --track: #222731;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 20px 48px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  h1 span { color: var(--muted); font-weight: 400; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .status.live .dot { background: var(--ok); animation: pulse 2s infinite; }
+  .status.off .dot { background: var(--bad); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 20px 20px 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .label { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .value { font-size: 40px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .value small { font-size: 18px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+  .sub { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.5em; }
+  .bar { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--ok); transition: width .6s ease, background .3s; }
+  canvas { width: 100%; height: 48px; display: block; }
+  .hist { margin-top: 32px; }
+  .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .hist-head h2 { font-size: 16px; font-weight: 600; margin: 0; }
+  .ranges { display: flex; gap: 4px; }
+  .ranges button {
+    font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 99px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--card); color: var(--muted);
+  }
+  .ranges button.on { color: var(--text); border-color: var(--muted); }
+  .chart canvas { height: 140px; }
+  .chart .sub { display: flex; justify-content: space-between; }
+  footer { margin-top: 20px; font-size: 12px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Monitor <span id="host">—</span></h1>
+    <div class="status" id="status"><span class="dot"></span><span id="status-text">conectando…</span></div>
+  </header>
+
+  <section class="grid">
+    <article class="card" id="card-cpu">
+      <div class="label">Processador</div>
+      <div class="value"><span data-v>—</span><small>%</small></div>
+      <div class="bar"><i></i></div>
+      <canvas height="48"></canvas>
+      <div class="sub" data-sub></div>
+    </article>
+
+    <article class="card" id="card-temp">
+      <div class="label">Temperatura da CPU</div>
+      <div class="value"><span data-v>—</span><small>°C</small></div>
+      <div class="bar"><i></i></div>
+      <canvas height="48"></canvas>
+      <div class="sub" data-sub></div>
+    </article>
+
+    <article class="card" id="card-mem">
+      <div class="label">Memória</div>
+      <div class="value"><span data-v>—</span><small>%</small></div>
+      <div class="bar"><i></i></div>
+      <canvas height="48"></canvas>
+      <div class="sub" data-sub></div>
+    </article>
+
+    <article class="card" id="card-disk">
+      <div class="label">Armazenamento</div>
+      <div class="value"><span data-v>—</span><small>%</small></div>
+      <div class="bar"><i></i></div>
+      <canvas height="48"></canvas>
+      <div class="sub" data-sub></div>
+    </article>
+  </section>
+
+  <section class="hist">
+    <div class="hist-head">
+      <h2>Histórico</h2>
+      <div class="ranges" id="ranges">
+        <button data-r="1h">1 h</button><button data-r="6h">6 h</button><button data-r="24h" class="on">24 h</button><button data-r="7d">7 dias</button><button data-r="30d">30 dias</button>
+      </div>
+    </div>
+    <div class="grid">
+      <article class="card chart" id="h-cpu"><div class="label">Processador (%)</div><canvas></canvas><div class="sub"></div></article>
+      <article class="card chart" id="h-temp"><div class="label">Temperatura (°C)</div><canvas></canvas><div class="sub"></div></article>
+      <article class="card chart" id="h-mem"><div class="label">Memória (%)</div><canvas></canvas><div class="sub"></div></article>
+      <article class="card chart" id="h-disk"><div class="label">Armazenamento (%)</div><canvas></canvas><div class="sub"></div></article>
+    </div>
+  </section>
+
+  <footer>Cartões atualizam a cada segundo e mostram os últimos 2 minutos · o histórico guarda uma média por minuto</footer>
+</main>
+
+<script>
+const HISTORY = 120;
+const history = { cpu: [], temp: [], mem: [], disk: [] };
+
+// Limites de alerta: [atenção, crítico]
+const LIMITS = { cpu: [70, 90], temp: [70, 85], mem: [80, 92], disk: [80, 90] };
+
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1).replace('.', ',') + ' GB';
+const fmt = (n) => n.toFixed(1).replace('.', ',');
+
+function colorFor(key, v) {
+  const [warn, bad] = LIMITS[key];
+  return v >= bad ? css('--bad') : v >= warn ? css('--warn') : css('--ok');
+}
+
+function drawSpark(canvas, values, max, color) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const pts = values.filter((v) => v != null);
+  if (pts.length < 2) return;
+  const step = w / (HISTORY - 1);
+  const x0 = w - (values.length - 1) * step;
+  const y = (v) => h - 2 - (Math.min(v, max) / max) * (h - 4);
+
+  ctx.beginPath();
+  values.forEach((v, i) => { if (v != null) ctx[i ? 'lineTo' : 'moveTo'](x0 + i * step, y(v)); });
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
+
+  ctx.lineTo(x0 + (values.length - 1) * step, h); ctx.lineTo(x0, h); ctx.closePath();
+  ctx.globalAlpha = 0.12; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+}
+
+function update(key, value, sub, max = 100) {
+  const card = document.getElementById('card-' + key);
+  const h = history[key];
+  h.push(value); if (h.length > HISTORY) h.shift();
+
+  card.querySelector('[data-v]').textContent = value == null ? '—' : fmt(value);
+  card.querySelector('[data-sub]').textContent = sub;
+  const bar = card.querySelector('.bar i');
+  const color = value == null ? css('--muted') : colorFor(key, value);
+  bar.style.width = value == null ? '0' : Math.min(value / max * 100, 100) + '%';
+  bar.style.background = color;
+  drawSpark(card.querySelector('canvas'), h, max, color);
+}
+
+function render(d) {
+  document.getElementById('host').textContent = d.host;
+  document.title = `CPU ${Math.round(d.cpu)}% · ${d.host}`;
+  update('cpu', d.cpu, `${d.cores} núcleos`);
+  update('temp', d.temp, d.temp == null ? 'Sensor não encontrado' : 'Pico em 2 min: ' + fmt(Math.max(...history.temp.filter((v) => v != null), d.temp)) + ' °C', 105);
+  update('mem', d.mem.percent, `${gb(d.mem.used)} de ${gb(d.mem.total)}`);
+  update('disk', d.disk.percent, `${gb(d.disk.used)} de ${gb(d.disk.total)} · livre ${gb(d.disk.total - d.disk.used)}`);
+}
+
+function setStatus(live) {
+  const el = document.getElementById('status');
+  el.className = 'status ' + (live ? 'live' : 'off');
+  document.getElementById('status-text').textContent = live ? 'ao vivo' : 'desconectado, tentando de novo…';
+}
+
+// ---------- histórico ----------
+let range = '24h', histData = null;
+const timeFmt = (t, long) => new Date(t * 1000).toLocaleString('pt-BR', long
+  ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }
+  : { hour: '2-digit', minute: '2-digit' });
+
+function drawChart(key, d, idx, maxIdx, max) {
+  const card = document.getElementById('h-' + key);
+  const canvas = card.querySelector('canvas'), sub = card.querySelector('.sub');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = '11px system-ui, sans-serif';
+
+  const padL = 28, padB = 16, pw = w - padL, ph = h - padB - 2;
+  const span = d.until - d.since;
+  const x = (t) => padL + (t - d.since) / span * pw;
+  const y = (v) => 2 + ph - Math.min(v, max) / max * ph;
+
+  ctx.strokeStyle = css('--line'); ctx.fillStyle = css('--muted'); ctx.lineWidth = 1;
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  [0, max / 2, max].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(padL, y(v)); ctx.lineTo(w, y(v)); ctx.stroke();
+    ctx.fillText(Math.round(v), padL - 4, Math.min(Math.max(y(v), 6), ph - 2));
+  });
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';  ctx.fillText(timeFmt(d.since, span > 86400), padL, h - 3);
+  ctx.textAlign = 'right'; ctx.fillText(timeFmt(d.until, span > 86400), w, h - 3);
+
+  const pts = d.points.filter((p) => p[idx] != null);
+  if (!pts.length) { sub.textContent = key === 'temp' ? 'Sem leituras de temperatura' : 'Sem dados ainda'; return; }
+
+  const color = colorFor(key, pts[pts.length - 1][idx]);
+  ctx.beginPath();
+  let prev = null;
+  pts.forEach((p) => {
+    // buraco nos dados (monitor parado): interrompe a linha
+    const gap = prev && p[0] - prev > d.bucket * 3;
+    ctx[prev && !gap ? 'lineTo' : 'moveTo'](x(p[0]), y(p[idx]));
+    prev = p[0];
+  });
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
+
+  const vals = pts.map((p) => p[idx]);
+  const top = Math.max(...pts.map((p) => p[maxIdx ?? idx]));
+  sub.innerHTML = `<span>média ${fmt(vals.reduce((a, b) => a + b, 0) / vals.length)}</span><span>${maxIdx ? 'pico' : 'máx.'} ${fmt(top)}</span>`;
+}
+
+function drawHistory() {
+  if (!histData) return;
+  drawChart('cpu', histData, 1, 2, 100);
+  drawChart('temp', histData, 3, 4, 105);
+  drawChart('mem', histData, 5, null, 100);
+  drawChart('disk', histData, 6, null, 100);
+}
+
+async function loadHistory() {
+  try {
+    const r = await fetch('api/history?range=' + range);
+    if (r.ok) { histData = await r.json(); drawHistory(); }
+  } catch (_) { /* servidor fora do ar; tenta no próximo ciclo */ }
+}
+
+document.getElementById('ranges').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  range = b.dataset.r;
+  document.querySelectorAll('#ranges button').forEach((x) => x.classList.toggle('on', x === b));
+  loadHistory();
+});
+loadHistory();
+setInterval(loadHistory, 60000);
+window.addEventListener('resize', drawHistory);
+
+const es = new EventSource('events');
+es.onmessage = (e) => { setStatus(true); render(JSON.parse(e.data)); };
+es.onerror = () => setStatus(false);
+window.addEventListener('resize', () => Object.keys(history).forEach((k) => update(k, history[k].pop(), document.querySelector('#card-' + k + ' [data-sub]').textContent, k === 'temp' ? 105 : 100)));
+</script>
+</body>
+</html>

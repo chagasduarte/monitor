@@ -1,0 +1,15 @@
+services:
+  monitor:
+    build: .
+    container_name: monitor
+    ports:
+      - '8090:8090'          # servidor:container (troque o da esquerda se 8090 estiver ocupada)
+    environment:
+      - DISK_PATH=/host      # mede o disco do servidor, não o do container
+      - DB_PATH=/data/monitor.db
+      - RETENTION_DAYS=30    # quantos dias de histórico manter
+    volumes:
+      - '/:/host:ro'         # disco do servidor montado só para leitura
+      - './data:/data'       # histórico fica aqui, sobrevive a rebuilds
+      - '/etc/hostname:/etc/host_hostname:ro'
+    restart: unless-stopped

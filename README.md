@@ -1,0 +1,81 @@
+# Monitor do servidor
+
+Página que mostra, em tempo real (atualiza a cada 1 s):
+
+- uso do processador (%)
+- temperatura da CPU (°C)
+- uso de memória (%)
+- uso do armazenamento (%)
+- **histórico** de tudo isso (padrão 30 dias), com gráficos de 1 h, 6 h, 24 h, 7 dias e 30 dias
+
+## Como funciona
+
+- `app.py`: servidor HTTP em Python. Uma thread lê os dados com a biblioteca `psutil` a cada segundo e envia para o navegador via **Server-Sent Events** (`/events`).
+- `index.html`: a página, sem nenhuma biblioteca externa. Recebe os dados e desenha os cartões e os gráficos dos últimos 2 minutos.
+
+Endpoints:
+
+| Caminho      | O que retorna                       |
+|--------------|-------------------------------------|
+| `/`          | a página                            |
+| `/events`    | fluxo em tempo real (SSE)           |
+| `/api/stats` | a leitura mais recente, em JSON     |
+| `/api/history?range=24h` | histórico (`1h`, `6h`, `24h`, `7d`, `30d`) |
+
+## Histórico
+
+A cada minuto o app grava no SQLite a **média** das leituras (e o **pico** de CPU e temperatura). Registros mais antigos que `RETENTION_DAYS` são apagados. Com 1 registro por minuto, 30 dias ocupam poucos MB.
+
+No Docker o banco fica em `./data/monitor.db` (pasta ao lado do `docker-compose.yml`), então sobrevive a rebuilds. Sem Docker, fica em `monitor.db` ao lado do `app.py`.
+
+Para apagar o histórico, pare o monitor e remova o arquivo `monitor.db`.
+
+## Rodar com Docker (recomendado)
+
+```bash
+cd monitor
+docker compose up -d --build
+```
+
+Acesse `http://IP-DO-SERVIDOR:8090`.
+
+Se a porta 8090 estiver ocupada, troque o número da esquerda em `docker-compose.yml` (ex.: `'8091:8090'`).
+
+Ver logs: `docker compose logs -f`
+Atualizar depois de mudar o código: `docker compose up -d --build`
+
+## Rodar sem Docker
+
+```bash
+sudo apt install python3-psutil
+python3 app.py
+```
+
+## Configuração (variáveis de ambiente)
+
+| Variável    | Padrão | Para que serve                                   |
+|-------------|--------|--------------------------------------------------|
+| `PORT`      | 8090   | porta HTTP                                       |
+| `DISK_PATH` | `/`    | disco medido (no Docker é `/host`, o disco real) |
+| `INTERVAL`  | 1      | segundos entre leituras                          |
+| `DB_PATH`   | `./monitor.db` | arquivo do histórico (Docker: `/data/monitor.db`) |
+| `SAVE_EVERY`| 60     | segundos entre registros salvos                  |
+| `RETENTION_DAYS` | 30 | dias de histórico mantidos                       |
+
+## Temperatura aparece "Sensor não encontrado"
+
+Os sensores ficam em `/sys/class/hwmon`. Confira no servidor:
+
+```bash
+sudo apt install lm-sensors
+sudo sensors-detect --auto
+sensors
+```
+
+Se o `sensors` mostrar a temperatura e o monitor não, me envie a saída de:
+
+```bash
+python3 -c "import psutil; print(psutil.sensors_temperatures())"
+```
+
+O app reconhece `coretemp` (Intel), `k10temp`/`zenpower` (AMD), `cpu_thermal` (ARM/Raspberry Pi) e `acpitz`. Para outro chip, adicione o nome dele em `SENSOR_PREFS`, no `app.py`.
