@@ -9,11 +9,14 @@
     --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --muted: #6b7280;
     --line: #e5e7eb; --track: #eef0f3;
     --ok: #10b981; --warn: #f59e0b; --bad: #ef4444;
+    /* uma cor fixa por métrica (cada cor segue a métrica, nunca o estado) */
+    --c-cpu: #257de0; --c-temp: #f47230; --c-mem: #00b894; --c-disk: #6a4ce2;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #0f1115; --card: #171a21; --text: #e8eaed; --muted: #8b93a1;
       --line: #252a33; --track: #222731;
+      --c-cpu: #338ced; --c-temp: #e76624; --c-mem: #00a888; --c-disk: #9887ef;
     }
   }
   * { box-sizing: border-box; }
@@ -36,13 +39,18 @@
     background: var(--card); border: 1px solid var(--line); border-radius: 14px;
     padding: 20px 20px 16px; display: flex; flex-direction: column; gap: 10px;
   }
-  .label { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .label { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; display: flex; align-items: center; gap: 8px; }
+  .label::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
   .value { font-size: 40px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .value small { font-size: 18px; font-weight: 500; color: var(--muted); margin-left: 2px; }
   .sub { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.5em; }
   .bar { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--ok); transition: width .6s ease, background .3s; }
-  canvas { width: 100%; height: 48px; display: block; }
+
+  canvas.plot { width: 100%; height: 64px; display: block; touch-action: pan-y; cursor: crosshair; border-radius: 6px; }
+  canvas.plot:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+
+  /* histórico */
   .hist { margin-top: 32px; }
   .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
   .hist-head h2 { font-size: 16px; font-weight: 600; margin: 0; }
@@ -51,9 +59,43 @@
     font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 99px; cursor: pointer;
     border: 1px solid var(--line); background: var(--card); color: var(--muted);
   }
-  .ranges button.on { color: var(--text); border-color: var(--muted); }
-  .chart canvas { height: 140px; }
+  .ranges button:hover { border-color: var(--muted); }
+  .ranges button.on { color: var(--text); border-color: var(--muted); font-weight: 600; }
+  .hist .grid { transition: opacity .2s; }
+  .hist .grid.loading { opacity: .5; }
+  .chart { gap: 8px; }
+  .chart-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 14px; height: 0; border-top: 2px solid var(--c); display: inline-block; }
+  .legend i.faint { border-top-width: 1px; opacity: .5; }
+  .chart canvas.plot { height: 190px; }
   .chart .sub { display: flex; justify-content: space-between; }
+  .chart .sub b { color: var(--text); font-weight: 600; }
+
+  details { margin-top: 16px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--muted); width: fit-content; }
+  .tablewrap { max-height: 280px; overflow: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 12px; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); }
+  tbody tr + tr td { border-top: 1px solid var(--line); }
+
+  #tip {
+    position: fixed; z-index: 10; pointer-events: none; min-width: 120px;
+    background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 12px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.14);
+    font-variant-numeric: tabular-nums;
+  }
+  #tip[hidden] { display: none; }
+  #tip .t { color: var(--muted); margin-bottom: 4px; }
+  #tip .r { display: flex; align-items: center; gap: 8px; line-height: 1.7; }
+  #tip .r i { width: 12px; border-top: 2px solid var(--c); flex: none; }
+  #tip .r i.faint { border-top-width: 1px; opacity: .5; }
+  #tip .r b { font-size: 14px; font-weight: 600; }
+  #tip .r span { color: var(--muted); margin-left: auto; padding-left: 8px; }
+
   footer { margin-top: 20px; font-size: 12px; color: var(--muted); text-align: center; }
 </style>
 </head>
@@ -65,35 +107,35 @@
   </header>
 
   <section class="grid">
-    <article class="card" id="card-cpu">
+    <article class="card" id="card-cpu" style="--c: var(--c-cpu)">
       <div class="label">Processador</div>
       <div class="value"><span data-v>—</span><small>%</small></div>
       <div class="bar"><i></i></div>
-      <canvas height="48"></canvas>
+      <canvas class="plot" tabindex="0" role="img" aria-label="Processador, últimos 2 minutos"></canvas>
       <div class="sub" data-sub></div>
     </article>
 
-    <article class="card" id="card-temp">
+    <article class="card" id="card-temp" style="--c: var(--c-temp)">
       <div class="label">Temperatura da CPU</div>
       <div class="value"><span data-v>—</span><small>°C</small></div>
       <div class="bar"><i></i></div>
-      <canvas height="48"></canvas>
+      <canvas class="plot" tabindex="0" role="img" aria-label="Temperatura da CPU, últimos 2 minutos"></canvas>
       <div class="sub" data-sub></div>
     </article>
 
-    <article class="card" id="card-mem">
+    <article class="card" id="card-mem" style="--c: var(--c-mem)">
       <div class="label">Memória</div>
       <div class="value"><span data-v>—</span><small>%</small></div>
       <div class="bar"><i></i></div>
-      <canvas height="48"></canvas>
+      <canvas class="plot" tabindex="0" role="img" aria-label="Memória, últimos 2 minutos"></canvas>
       <div class="sub" data-sub></div>
     </article>
 
-    <article class="card" id="card-disk">
+    <article class="card" id="card-disk" style="--c: var(--c-disk)">
       <div class="label">Armazenamento</div>
       <div class="value"><span data-v>—</span><small>%</small></div>
       <div class="bar"><i></i></div>
-      <canvas height="48"></canvas>
+      <canvas class="plot" tabindex="0" role="img" aria-label="Armazenamento, últimos 2 minutos"></canvas>
       <div class="sub" data-sub></div>
     </article>
   </section>
@@ -105,146 +147,362 @@
         <button data-r="1h">1 h</button><button data-r="6h">6 h</button><button data-r="24h" class="on">24 h</button><button data-r="7d">7 dias</button><button data-r="30d">30 dias</button>
       </div>
     </div>
-    <div class="grid">
-      <article class="card chart" id="h-cpu"><div class="label">Processador (%)</div><canvas></canvas><div class="sub"></div></article>
-      <article class="card chart" id="h-temp"><div class="label">Temperatura (°C)</div><canvas></canvas><div class="sub"></div></article>
-      <article class="card chart" id="h-mem"><div class="label">Memória (%)</div><canvas></canvas><div class="sub"></div></article>
-      <article class="card chart" id="h-disk"><div class="label">Armazenamento (%)</div><canvas></canvas><div class="sub"></div></article>
+    <div class="grid" id="hist-grid">
+      <article class="card chart" id="h-cpu" style="--c: var(--c-cpu)">
+        <div class="chart-top"><div class="label">Processador</div><div class="legend"><span><i></i>média</span><span><i class="faint"></i>pico</span></div></div>
+        <canvas class="plot" tabindex="0" role="img" aria-label="Histórico do processador"></canvas><div class="sub"></div>
+      </article>
+      <article class="card chart" id="h-temp" style="--c: var(--c-temp)">
+        <div class="chart-top"><div class="label">Temperatura da CPU</div><div class="legend"><span><i></i>média</span><span><i class="faint"></i>pico</span></div></div>
+        <canvas class="plot" tabindex="0" role="img" aria-label="Histórico da temperatura"></canvas><div class="sub"></div>
+      </article>
+      <article class="card chart" id="h-mem" style="--c: var(--c-mem)">
+        <div class="chart-top"><div class="label">Memória</div></div>
+        <canvas class="plot" tabindex="0" role="img" aria-label="Histórico da memória"></canvas><div class="sub"></div>
+      </article>
+      <article class="card chart" id="h-disk" style="--c: var(--c-disk)">
+        <div class="chart-top"><div class="label">Armazenamento</div></div>
+        <canvas class="plot" tabindex="0" role="img" aria-label="Histórico do armazenamento"></canvas><div class="sub"></div>
+      </article>
     </div>
+
+    <details>
+      <summary>Ver os dados em tabela</summary>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Horário</th><th>CPU média</th><th>CPU pico</th><th>Temp. média</th><th>Temp. pico</th><th>Memória</th><th>Disco</th></tr></thead>
+          <tbody id="hist-rows"></tbody>
+        </table>
+      </div>
+    </details>
   </section>
 
   <footer>Cartões atualizam a cada segundo e mostram os últimos 2 minutos · o histórico guarda uma média por minuto</footer>
 </main>
+<div id="tip" role="status" hidden></div>
 
 <script>
-const HISTORY = 120;
-const history = { cpu: [], temp: [], mem: [], disk: [] };
-
-// Limites de alerta: [atenção, crítico]
-const LIMITS = { cpu: [70, 90], temp: [70, 85], mem: [80, 92], disk: [80, 90] };
+const LIVE_WINDOW = 120;                       // segundos mostrados nos cartões
+const LIMITS = { cpu: [70, 90], temp: [70, 85], mem: [80, 92], disk: [80, 90] };  // [atenção, crítico]
+const live = { cpu: [], temp: [], mem: [], disk: [] };
 
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1).replace('.', ',') + ' GB';
 const fmt = (n) => n.toFixed(1).replace('.', ',');
+const pad = (n) => String(n).padStart(2, '0');
+const hhmm = (t) => { const d = new Date(t * 1000); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const hhmmss = (t) => hhmm(t) + ':' + pad(new Date(t * 1000).getSeconds());
+const ddmm = (t) => { const d = new Date(t * 1000); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1); };
 
 function colorFor(key, v) {
   const [warn, bad] = LIMITS[key];
   return v >= bad ? css('--bad') : v >= warn ? css('--warn') : css('--ok');
 }
 
-function drawSpark(canvas, values, max, color) {
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const pts = values.filter((v) => v != null);
-  if (pts.length < 2) return;
-  const step = w / (HISTORY - 1);
-  const x0 = w - (values.length - 1) * step;
-  const y = (v) => h - 2 - (Math.min(v, max) / max) * (h - 4);
+/* ---------- tooltip (um só, compartilhado) ---------- */
+const tip = document.getElementById('tip');
+function showTip(content, x, y) {
+  tip.replaceChildren();
+  const t = document.createElement('div'); t.className = 't'; t.textContent = content.title; tip.append(t);
+  for (const row of content.rows) {
+    const r = document.createElement('div'); r.className = 'r'; r.style.setProperty('--c', content.color);
+    const k = document.createElement('i'); if (row.faint) k.className = 'faint';
+    const b = document.createElement('b'); b.textContent = row.value;
+    const s = document.createElement('span'); s.textContent = row.label;
+    r.append(k, b, s); tip.append(r);
+  }
+  tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(4, Math.min(x + 14, innerWidth - w - 4)) + 'px';
+  tip.style.top = Math.max(4, Math.min(y - h - 12, innerHeight - h - 4)) + 'px';
+}
+const hideTip = () => { tip.hidden = true; };
 
-  ctx.beginPath();
-  values.forEach((v, i) => { if (v != null) ctx[i ? 'lineTo' : 'moveTo'](x0 + i * step, y(v)); });
-  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
-
-  ctx.lineTo(x0 + (values.length - 1) * step, h); ctx.lineTo(x0, h); ctx.closePath();
-  ctx.globalAlpha = 0.12; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+/* ---------- curva suave que não "estoura" entre os pontos (monotone cubic) ---------- */
+function smoothTo(ctx, P) {
+  const n = P.length;
+  if (n < 2) return;
+  const d = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) d.push((P[i + 1][1] - P[i][1]) / (P[i + 1][0] - P[i][0]));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+    if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const dx = (P[i + 1][0] - P[i][0]) / 3;
+    ctx.bezierCurveTo(P[i][0] + dx, P[i][1] + m[i] * dx, P[i + 1][0] - dx, P[i + 1][1] - m[i + 1] * dx, P[i + 1][0], P[i + 1][1]);
+  }
 }
 
-function update(key, value, sub, max = 100) {
+/* ---------- gráfico de linha (canvas) ----------
+   cfg: { colorVar, axes, peak, gap, refs:[[valor, nome]], tip(p) -> {title, rows} }
+   dados: { pts:[{t, v, hi}], t0, t1, lo, hi, ticks }                                   */
+class Plot {
+  constructor(canvas, cfg) {
+    this.c = canvas; this.cfg = cfg; this.data = null; this.hoverX = null;
+    new ResizeObserver(() => this.draw()).observe(canvas);
+    canvas.addEventListener('pointermove', (e) => { this.hoverX = e.clientX - canvas.getBoundingClientRect().left; this.draw(e); });
+    canvas.addEventListener('pointerleave', () => { this.hoverX = null; hideTip(); this.draw(); });
+    canvas.addEventListener('blur', () => { this.hoverX = null; hideTip(); this.draw(); });
+    canvas.addEventListener('keydown', (e) => this.key(e));
+  }
+  set(data) { this.data = data; this.draw(); }
+
+  key(e) {
+    const pts = this.data && this.data.pts; if (!pts || !pts.length) return;
+    let i = this.hoverX == null ? pts.length - 1 : this.nearest(this.hoverX);
+    if (e.key === 'ArrowLeft') i = Math.max(0, i - 1);
+    else if (e.key === 'ArrowRight') i = Math.min(pts.length - 1, i + 1);
+    else if (e.key === 'Home') i = 0;
+    else if (e.key === 'End') i = pts.length - 1;
+    else if (e.key === 'Escape') { this.hoverX = null; hideTip(); this.draw(); return; }
+    else return;
+    e.preventDefault();
+    this.hoverX = this.geo.x(pts[i].t);
+    const r = this.c.getBoundingClientRect();
+    this.draw({ clientX: r.left + this.hoverX, clientY: r.top + this.geo.y(pts[i].v) });
+  }
+
+  nearest(px) {
+    const { pts } = this.data, { x } = this.geo;
+    let best = 0, bd = Infinity;
+    for (let i = 0; i < pts.length; i++) { const dd = Math.abs(x(pts[i].t) - px); if (dd < bd) { bd = dd; best = i; } }
+    return best;
+  }
+
+  draw(ev) {
+    const c = this.c, D = this.data, cfg = this.cfg;
+    const dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (!w || !h) return;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!D) return;
+
+    const color = css(cfg.colorVar), surface = css('--card'), muted = css('--muted'), line = css('--line');
+    const pad_ = cfg.axes ? { l: 34, r: 10, t: 8, b: 22 } : { l: 4, r: 8, t: 6, b: 4 };
+    const pw = w - pad_.l - pad_.r, ph = h - pad_.t - pad_.b;
+    const span = D.t1 - D.t0 || 1, dom = D.hi - D.lo || 1;
+    const x = (t) => pad_.l + (t - D.t0) / span * pw;
+    const y = (v) => pad_.t + ph - (Math.min(Math.max(v, D.lo), D.hi) - D.lo) / dom * ph;
+    this.geo = { x, y };
+    ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+    // eixos e grade: hairline, discretos
+    if (cfg.axes) {
+      ctx.lineWidth = 1; ctx.strokeStyle = line; ctx.fillStyle = muted;
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      for (const v of D.ticks) {
+        const yy = Math.round(y(v)) + .5;
+        ctx.beginPath(); ctx.moveTo(pad_.l, yy); ctx.lineTo(w - pad_.r, yy); ctx.stroke();
+        ctx.fillText(Math.round(v), pad_.l - 6, yy);
+      }
+      ctx.textBaseline = 'alphabetic';
+      // até 7 h: só a hora; até ~1 dia: dia + hora (senão início e fim repetiriam o mesmo horário); mais que isso: só o dia
+      const fmtX = span <= 7 * 3600 ? hhmm : span <= 90000 ? (t) => ddmm(t) + ' ' + hhmm(t) : ddmm;
+      const n = pw > 420 ? 5 : 4;
+      for (let i = 0; i < n; i++) {
+        const t = D.t0 + span * i / (n - 1);
+        ctx.textAlign = i === 0 ? 'left' : i === n - 1 ? 'right' : 'center';
+        ctx.fillText(fmtX(t), i === 0 ? pad_.l : i === n - 1 ? w - pad_.r : x(t), h - 4);
+      }
+    }
+
+    // linhas de referência (limites): tracejadas, cinza, com nome e número
+    for (const [v, name] of cfg.refs || []) {
+      if (v <= D.lo || v >= D.hi) continue;
+      const yy = Math.round(y(v)) + .5;
+      ctx.save();
+      ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = muted; ctx.globalAlpha = .7;
+      ctx.beginPath(); ctx.moveTo(pad_.l, yy); ctx.lineTo(w - pad_.r, yy); ctx.stroke();
+      ctx.restore();
+      if (cfg.axes) { ctx.fillStyle = muted; ctx.textAlign = 'right'; ctx.fillText(`${name} ${v}`, w - pad_.r - 2, yy - 4); }
+    }
+
+    // separa em trechos quando há buraco nos dados (monitor parado)
+    const pts = D.pts;
+    const segs = [];
+    pts.forEach((p) => {
+      const last = segs[segs.length - 1];
+      if (last && p.t - last[last.length - 1].t <= cfg.gap) last.push(p); else segs.push([p]);
+    });
+
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (const seg of segs) {
+      if (seg.length < 2) continue;
+      const P = seg.map((p) => [x(p.t), y(p.v)]);
+
+      // área: lavagem leve que some em direção à base
+      ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); smoothTo(ctx, P);
+      ctx.lineTo(P[P.length - 1][0], pad_.t + ph); ctx.lineTo(P[0][0], pad_.t + ph); ctx.closePath();
+      ctx.save(); ctx.globalAlpha = .22;
+      const fade = ctx.createLinearGradient(0, pad_.t, 0, pad_.t + ph);
+      fade.addColorStop(0, color); fade.addColorStop(1, surface);
+      ctx.fillStyle = fade; ctx.fill(); ctx.restore();
+
+      // pico (fino e esmaecido)
+      if (cfg.peak) {
+        const H = seg.filter((p) => p.hi != null).map((p) => [x(p.t), y(p.hi)]);
+        if (H.length > 1) {
+          ctx.beginPath(); ctx.moveTo(H[0][0], H[0][1]); smoothTo(ctx, H);
+          ctx.save(); ctx.globalAlpha = .5; ctx.lineWidth = 1; ctx.strokeStyle = color; ctx.stroke(); ctx.restore();
+        }
+      }
+      // série principal: 2px
+      ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); smoothTo(ctx, P);
+      ctx.lineWidth = 2; ctx.strokeStyle = color; ctx.stroke();
+    }
+
+    const dot = (px, py, r) => {
+      ctx.beginPath(); ctx.arc(px, py, r + 2, 0, 7); ctx.fillStyle = surface; ctx.fill();   // anel de 2px na cor da superfície
+      ctx.beginPath(); ctx.arc(px, py, r, 0, 7); ctx.fillStyle = color; ctx.fill();
+    };
+
+    // ponto final (valor atual) — ou ponto único, se só houver um
+    if (pts.length) { const p = pts[pts.length - 1]; dot(x(p.t), y(p.v), 4); }
+
+    // hover: mira vertical que gruda no ponto mais próximo + tooltip
+    if (this.hoverX != null && pts.length) {
+      const p = pts[this.nearest(this.hoverX)], px = x(p.t);
+      ctx.beginPath(); ctx.moveTo(px, pad_.t); ctx.lineTo(px, pad_.t + ph);
+      ctx.lineWidth = 1; ctx.strokeStyle = muted; ctx.globalAlpha = .6; ctx.stroke(); ctx.globalAlpha = 1;
+      if (cfg.peak && p.hi != null) dot(px, y(p.hi), 3);
+      dot(px, y(p.v), 4);
+      const r = c.getBoundingClientRect();
+      const cx = ev ? ev.clientX : r.left + px, cy = ev && ev.clientY != null ? ev.clientY : r.top + y(p.v);
+      const content = cfg.tip(p); content.color = color;
+      showTip(content, cx, cy);
+    }
+  }
+}
+
+/* ---------- escala: números redondos para a grade ficar limpa ---------- */
+function domainFor(key, pts) {
+  if (key === 'mem' || key === 'disk') return { lo: 0, hi: 100, ticks: [0, 50, 100] };
+  const vals = pts.flatMap((p) => [p.v, p.hi]).filter((v) => v != null);
+  if (key === 'cpu') {
+    const hi = Math.min(100, Math.max(20, Math.ceil(Math.max(0, ...vals) * 1.15 / 20) * 20));
+    return { lo: 0, hi, ticks: [0, hi / 2, hi] };
+  }
+  // temperatura: não precisa começar no zero
+  const lo = vals.length ? Math.floor((Math.min(...vals) - 5) / 10) * 10 : 30;
+  const hi = lo + Math.max(20, Math.ceil((Math.max(...vals, lo) + 5 - lo) / 20) * 20);
+  return { lo, hi, ticks: [lo, (lo + hi) / 2, hi] };
+}
+
+const refsFor = (key) => [[LIMITS[key][0], 'atenção'], [LIMITS[key][1], 'crítico']];
+const unit = (key) => (key === 'temp' ? ' °C' : '%');
+
+/* ---------- cartões ao vivo ---------- */
+const livePlots = {};
+for (const key of Object.keys(live)) {
+  livePlots[key] = new Plot(document.querySelector(`#card-${key} canvas`), {
+    colorVar: '--c-' + key, axes: false, peak: false, gap: 5, refs: [],
+    tip: (p) => ({ title: hhmmss(p.t), rows: [{ value: fmt(p.v) + unit(key), label: '' }] }),
+  });
+}
+
+function update(key, t, value, sub) {
   const card = document.getElementById('card-' + key);
-  const h = history[key];
-  h.push(value); if (h.length > HISTORY) h.shift();
+  const arr = live[key];
+  if (value != null) arr.push({ t, v: value });
+  while (arr.length && arr[0].t < t - LIVE_WINDOW) arr.shift();
 
   card.querySelector('[data-v]').textContent = value == null ? '—' : fmt(value);
   card.querySelector('[data-sub]').textContent = sub;
+  const max = key === 'temp' ? 105 : 100;
   const bar = card.querySelector('.bar i');
-  const color = value == null ? css('--muted') : colorFor(key, value);
   bar.style.width = value == null ? '0' : Math.min(value / max * 100, 100) + '%';
-  bar.style.background = color;
-  drawSpark(card.querySelector('canvas'), h, max, color);
+  bar.style.background = value == null ? css('--muted') : colorFor(key, value);
+
+  const dom = key === 'temp' ? domainFor('temp', arr) : { lo: 0, hi: 100, ticks: [] };
+  livePlots[key].set({ pts: arr, t0: t - LIVE_WINDOW, t1: t, ...dom });
 }
 
 function render(d) {
   document.getElementById('host').textContent = d.host;
   document.title = `CPU ${Math.round(d.cpu)}% · ${d.host}`;
-  update('cpu', d.cpu, `${d.cores} núcleos`);
-  update('temp', d.temp, d.temp == null ? 'Sensor não encontrado' : 'Pico em 2 min: ' + fmt(Math.max(...history.temp.filter((v) => v != null), d.temp)) + ' °C', 105);
-  update('mem', d.mem.percent, `${gb(d.mem.used)} de ${gb(d.mem.total)}`);
-  update('disk', d.disk.percent, `${gb(d.disk.used)} de ${gb(d.disk.total)} · livre ${gb(d.disk.total - d.disk.used)}`);
+  const t = d.ts;
+  update('cpu', t, d.cpu, `${d.cores} núcleos`);
+  update('temp', t, d.temp,
+    d.temp == null ? 'Sensor não encontrado' : 'Pico em 2 min: ' + fmt(Math.max(...live.temp.map((p) => p.v))) + ' °C');
+  update('mem', t, d.mem.percent, `${gb(d.mem.used)} de ${gb(d.mem.total)}`);
+  update('disk', t, d.disk.percent, `${gb(d.disk.used)} de ${gb(d.disk.total)} · livre ${gb(d.disk.total - d.disk.used)}`);
 }
 
-function setStatus(live) {
+function setStatus(on) {
   const el = document.getElementById('status');
-  el.className = 'status ' + (live ? 'live' : 'off');
-  document.getElementById('status-text').textContent = live ? 'ao vivo' : 'desconectado, tentando de novo…';
+  el.className = 'status ' + (on ? 'live' : 'off');
+  document.getElementById('status-text').textContent = on ? 'ao vivo' : 'desconectado, tentando de novo…';
 }
 
-// ---------- histórico ----------
+/* ---------- histórico ---------- */
 let range = '24h', histData = null;
-const timeFmt = (t, long) => new Date(t * 1000).toLocaleString('pt-BR', long
-  ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }
-  : { hour: '2-digit', minute: '2-digit' });
+const histPlots = {};
+const HIST_COLS = { cpu: [1, 2], temp: [3, 4], mem: [5, null], disk: [6, null] };
 
-function drawChart(key, d, idx, maxIdx, max) {
-  const card = document.getElementById('h-' + key);
-  const canvas = card.querySelector('canvas'), sub = card.querySelector('.sub');
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  canvas.width = w * dpr; canvas.height = h * dpr;
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.font = '11px system-ui, sans-serif';
-
-  const padL = 28, padB = 16, pw = w - padL, ph = h - padB - 2;
-  const span = d.until - d.since;
-  const x = (t) => padL + (t - d.since) / span * pw;
-  const y = (v) => 2 + ph - Math.min(v, max) / max * ph;
-
-  ctx.strokeStyle = css('--line'); ctx.fillStyle = css('--muted'); ctx.lineWidth = 1;
-  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  [0, max / 2, max].forEach((v) => {
-    ctx.beginPath(); ctx.moveTo(padL, y(v)); ctx.lineTo(w, y(v)); ctx.stroke();
-    ctx.fillText(Math.round(v), padL - 4, Math.min(Math.max(y(v), 6), ph - 2));
+for (const key of Object.keys(HIST_COLS)) {
+  const [vi, hi] = HIST_COLS[key];
+  histPlots[key] = new Plot(document.querySelector(`#h-${key} canvas`), {
+    colorVar: '--c-' + key, axes: true, peak: hi != null, gap: 0, refs: refsFor(key),
+    tip: (p) => ({
+      title: ddmm(p.t) + ' ' + hhmm(p.t),
+      rows: hi != null
+        ? [{ value: fmt(p.v) + unit(key), label: 'média' }, { value: fmt(p.hi) + unit(key), label: 'pico', faint: true }]
+        : [{ value: fmt(p.v) + unit(key), label: 'uso' }],
+    }),
   });
-  ctx.textBaseline = 'alphabetic';
-  ctx.textAlign = 'left';  ctx.fillText(timeFmt(d.since, span > 86400), padL, h - 3);
-  ctx.textAlign = 'right'; ctx.fillText(timeFmt(d.until, span > 86400), w, h - 3);
-
-  const pts = d.points.filter((p) => p[idx] != null);
-  if (!pts.length) { sub.textContent = key === 'temp' ? 'Sem leituras de temperatura' : 'Sem dados ainda'; return; }
-
-  const color = colorFor(key, pts[pts.length - 1][idx]);
-  ctx.beginPath();
-  let prev = null;
-  pts.forEach((p) => {
-    // buraco nos dados (monitor parado): interrompe a linha
-    const gap = prev && p[0] - prev > d.bucket * 3;
-    ctx[prev && !gap ? 'lineTo' : 'moveTo'](x(p[0]), y(p[idx]));
-    prev = p[0];
-  });
-  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
-
-  const vals = pts.map((p) => p[idx]);
-  const top = Math.max(...pts.map((p) => p[maxIdx ?? idx]));
-  sub.innerHTML = `<span>média ${fmt(vals.reduce((a, b) => a + b, 0) / vals.length)}</span><span>${maxIdx ? 'pico' : 'máx.'} ${fmt(top)}</span>`;
 }
 
 function drawHistory() {
   if (!histData) return;
-  drawChart('cpu', histData, 1, 2, 100);
-  drawChart('temp', histData, 3, 4, 105);
-  drawChart('mem', histData, 5, null, 100);
-  drawChart('disk', histData, 6, null, 100);
+  const D = histData;
+  for (const key of Object.keys(HIST_COLS)) {
+    const [vi, hi] = HIST_COLS[key];
+    const pts = D.points.filter((p) => p[vi] != null).map((p) => ({ t: p[0], v: p[vi], hi: hi == null ? null : p[hi] }));
+    const plot = histPlots[key];
+    plot.cfg.gap = D.bucket * 3;      // buraco maior que 3 períodos = monitor parado
+    plot.set({ pts, t0: D.since, t1: D.until, ...domainFor(key, pts) });
+
+    const sub = document.querySelector(`#h-${key} .sub`);
+    sub.replaceChildren();
+    const add = (label, value) => {
+      const s = document.createElement('span'); s.append(label + ' ');
+      const b = document.createElement('b'); b.textContent = value; s.append(b); sub.append(s);
+    };
+    if (!pts.length) { sub.textContent = key === 'temp' ? 'Sem leituras de temperatura' : 'Sem dados ainda'; continue; }
+    add('média', fmt(pts.reduce((a, p) => a + p.v, 0) / pts.length) + unit(key));
+    add(hi == null ? 'máx.' : 'pico', fmt(Math.max(...pts.map((p) => (hi == null ? p.v : p.hi)))) + unit(key));
+  }
+
+  // tabela (mesmos dados, para quem não usa o mouse), mais recentes primeiro
+  const rows = document.getElementById('hist-rows');
+  rows.replaceChildren();
+  const cell = (tr, text) => { const td = document.createElement('td'); td.textContent = text; tr.append(td); };
+  const n = (v, u) => (v == null ? '—' : fmt(v) + u);
+  for (const p of [...D.points].reverse()) {
+    const tr = document.createElement('tr');
+    cell(tr, ddmm(p[0]) + ' ' + hhmm(p[0]));
+    cell(tr, n(p[1], '%')); cell(tr, n(p[2], '%'));
+    cell(tr, n(p[3], ' °C')); cell(tr, n(p[4], ' °C'));
+    cell(tr, n(p[5], '%')); cell(tr, n(p[6], '%'));
+    rows.append(tr);
+  }
 }
 
 async function loadHistory() {
+  const grid = document.getElementById('hist-grid');
+  grid.classList.add('loading');            // mantém o gráfico anterior, só esmaecido
   try {
     const r = await fetch('api/history?range=' + range);
     if (r.ok) { histData = await r.json(); drawHistory(); }
   } catch (_) { /* servidor fora do ar; tenta no próximo ciclo */ }
+  grid.classList.remove('loading');
 }
 
 document.getElementById('ranges').addEventListener('click', (e) => {
@@ -255,12 +513,15 @@ document.getElementById('ranges').addEventListener('click', (e) => {
 });
 loadHistory();
 setInterval(loadHistory, 60000);
-window.addEventListener('resize', drawHistory);
+
+// tema claro/escuro mudou: redesenha com as cores novas
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  Object.values(livePlots).forEach((p) => p.draw()); drawHistory();
+});
 
 const es = new EventSource('events');
 es.onmessage = (e) => { setStatus(true); render(JSON.parse(e.data)); };
 es.onerror = () => setStatus(false);
-window.addEventListener('resize', () => Object.keys(history).forEach((k) => update(k, history[k].pop(), document.querySelector('#card-' + k + ' [data-sub]').textContent, k === 'temp' ? 105 : 100)));
 </script>
 </body>
 </html>
