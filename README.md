@@ -30,6 +30,12 @@ No Docker o banco fica em `./data/monitor.db` (pasta ao lado do `docker-compose.
 
 Para apagar o histórico, pare o monitor e remova o arquivo `monitor.db`.
 
+## Deploy automático (CI/CD)
+
+A cada push na `main`, o workflow `.github/workflows/deploy.yml` gera a imagem (amd64 e arm64) e publica em `ghcr.io/chagasduarte/monitor` (tags `latest` e `sha-xxxxxxx`). No servidor, o Watchtower (definido no `docker-compose.yml`) confere a cada 5 min e recria o container quando há imagem nova.
+
+Primeira vez no servidor: baixe só o `docker-compose.yml`, rode `docker compose up -d`, e pronto.
+
 ## Rodar com Docker (recomendado)
 
 ```bash

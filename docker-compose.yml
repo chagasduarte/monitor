@@ -1,6 +1,7 @@
 services:
   monitor:
-    build: .
+    image: ghcr.io/chagasduarte/monitor:latest   # publicada pelo GitHub Actions a cada push na main
+    build: .                                     # para testar local: docker compose up --build
     container_name: monitor
     ports:
       - '8090:8090'          # servidor:container (troque o da esquerda se 8090 estiver ocupada)
@@ -10,6 +11,17 @@ services:
       - RETENTION_DAYS=30    # quantos dias de histórico manter
     volumes:
       - '/:/host:ro'         # disco do servidor montado só para leitura
-      - './data:/data'       # histórico fica aqui, sobrevive a rebuilds
+      - './data:/data'       # histórico fica aqui, sobrevive a atualizações
       - '/etc/hostname:/etc/host_hostname:ro'
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    restart: unless-stopped
+
+  # Verifica a cada 5 min se há imagem nova e recria o monitor sozinho.
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: watchtower
+    command: --interval 300 --cleanup --label-enable
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
