@@ -47,8 +47,10 @@
   .bar { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--ok); transition: width .6s ease, background .3s; }
 
-  canvas.plot { width: 100%; height: 64px; display: block; touch-action: pan-y; cursor: crosshair; border-radius: 6px; }
+  canvas.plot { width: 100%; height: 150px; display: block; touch-action: pan-y; cursor: crosshair; border-radius: 6px; }
   canvas.plot:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+
+  canvas.gauge { width: 100%; height: 170px; display: block; }
 
   /* histórico */
   .hist { margin-top: 32px; }
@@ -118,8 +120,7 @@
     <article class="card" id="card-temp" style="--c: var(--c-temp)">
       <div class="label">Temperatura da CPU</div>
       <div class="value"><span data-v>—</span><small>°C</small></div>
-      <div class="bar"><i></i></div>
-      <canvas class="plot" tabindex="0" role="img" aria-label="Temperatura da CPU, últimos 2 minutos"></canvas>
+      <canvas class="gauge" role="img" aria-label="Velocímetro da temperatura da CPU"></canvas>
       <div class="sub" data-sub></div>
     </article>
 
@@ -398,9 +399,87 @@ function domainFor(key, pts) {
 const refsFor = (key) => [[LIMITS[key][0], 'atenção'], [LIMITS[key][1], 'crítico']];
 const unit = (key) => (key === 'temp' ? ' °C' : '%');
 
+
+/* ---------- velocímetro da temperatura ---------- */
+class Gauge {
+  constructor(canvas, { min, max, warn, bad, step }) {
+    Object.assign(this, { c: canvas, min, max, warn, bad, step, value: null, peak: null, shown: min, raf: 0 });
+    new ResizeObserver(() => this.draw()).observe(canvas);
+  }
+  set(value, peak) {
+    this.value = value; this.peak = peak;
+    this.c.setAttribute('aria-label', value == null ? 'Velocímetro da temperatura: sem sensor'
+      : `Velocímetro da temperatura: ${fmt(value)} °C, pico de ${fmt(peak)} °C nos últimos 2 minutos`);
+    if (!this.raf) this.raf = requestAnimationFrame(() => this.tick());
+  }
+  tick() {                               // o ponteiro "desliza" até o valor novo
+    const target = this.value == null ? this.min : this.value;
+    this.shown += (target - this.shown) * 0.18;
+    if (Math.abs(target - this.shown) < 0.05) { this.shown = target; this.raf = 0; } else this.raf = requestAnimationFrame(() => this.tick());
+    this.draw();
+  }
+  draw() {
+    const c = this.c, dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (!w || !h) return;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const { min, max, warn, bad } = this;
+    const surface = css('--card'), text = css('--text'), muted = css('--muted');
+    const noData = this.value == null;
+    const START = 150 * Math.PI / 180, SWEEP = 240 * Math.PI / 180;      // arco de 240°, aberto embaixo
+    const ang = (v) => START + (Math.min(Math.max(v, min), max) - min) / (max - min) * SWEEP;
+    const r = Math.min(w / 2 - 30, (h - 34) / 1.5), cx = w / 2, cy = 16 + r, thick = 14;
+
+    // faixas: ok / atenção / crítico, separadas por 2px de superfície
+    const zones = [[min, warn, '--ok'], [warn, bad, '--warn'], [bad, max, '--bad']];
+    const gap = 2 / r;
+    ctx.lineWidth = thick; ctx.lineCap = 'butt';
+    for (const [a, b, v] of zones) {
+      ctx.beginPath(); ctx.arc(cx, cy, r - thick / 2, ang(a) + (a === min ? 0 : gap / 2), ang(b) - (b === max ? 0 : gap / 2));
+      ctx.strokeStyle = css(v); ctx.globalAlpha = noData ? .25 : 1; ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // números da escala (por dentro do arco)
+    ctx.fillStyle = muted; ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let v = min; v <= max; v += this.step) {
+      const a = ang(v), rr = r - thick - 12;
+      ctx.fillText(v, cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+    }
+
+    if (noData) return;
+
+    // marca do pico dos últimos 2 min: tracinho que invade o arco
+    if (this.peak != null) {
+      const a = ang(this.peak);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * (r - thick - 3), cy + Math.sin(a) * (r - thick - 3));
+      ctx.lineTo(cx + Math.cos(a) * (r + 5), cy + Math.sin(a) * (r + 5));
+      ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = text; ctx.globalAlpha = .55; ctx.stroke(); ctx.globalAlpha = 1;
+    }
+
+    // ponteiro (afilado) + pino central com anel da cor da superfície
+    const a = ang(this.shown), len = r - thick - 4, bw = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+    ctx.lineTo(cx + Math.cos(a + Math.PI / 2) * bw, cy + Math.sin(a + Math.PI / 2) * bw);
+    ctx.lineTo(cx + Math.cos(a - Math.PI / 2) * bw, cy + Math.sin(a - Math.PI / 2) * bw);
+    ctx.closePath(); ctx.fillStyle = text; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 9, 0, 7); ctx.fillStyle = surface; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 6, 0, 7); ctx.fillStyle = text; ctx.fill();
+  }
+}
+const gauge = new Gauge(document.querySelector('#card-temp canvas.gauge'), { min: 20, max: 100, warn: LIMITS.temp[0], bad: LIMITS.temp[1], step: 20 });
+
 /* ---------- cartões ao vivo ---------- */
 const livePlots = {};
 for (const key of Object.keys(live)) {
+  if (key === 'temp') continue;      // a temperatura ao vivo é o velocímetro
   livePlots[key] = new Plot(document.querySelector(`#card-${key} canvas`), {
     colorVar: '--c-' + key, axes: false, peak: false, gap: 5, refs: [],
     tip: (p) => ({ title: hhmmss(p.t), rows: [{ value: fmt(p.v) + unit(key), label: '' }] }),
@@ -415,13 +494,14 @@ function update(key, t, value, sub) {
 
   card.querySelector('[data-v]').textContent = value == null ? '—' : fmt(value);
   card.querySelector('[data-sub]').textContent = sub;
-  const max = key === 'temp' ? 105 : 100;
+  if (key === 'temp') {
+    gauge.set(value, arr.length ? Math.max(...arr.map((p) => p.v)) : null);
+    return;
+  }
   const bar = card.querySelector('.bar i');
-  bar.style.width = value == null ? '0' : Math.min(value / max * 100, 100) + '%';
+  bar.style.width = value == null ? '0' : Math.min(value, 100) + '%';
   bar.style.background = value == null ? css('--muted') : colorFor(key, value);
-
-  const dom = key === 'temp' ? domainFor('temp', arr) : { lo: 0, hi: 100, ticks: [] };
-  livePlots[key].set({ pts: arr, t0: t - LIVE_WINDOW, t1: t, ...dom });
+  livePlots[key].set({ pts: arr, t0: t - LIVE_WINDOW, t1: t, lo: 0, hi: 100, ticks: [] });
 }
 
 function render(d) {
@@ -516,7 +596,7 @@ setInterval(loadHistory, 60000);
 
 // tema claro/escuro mudou: redesenha com as cores novas
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  Object.values(livePlots).forEach((p) => p.draw()); drawHistory();
+  Object.values(livePlots).forEach((p) => p.draw()); gauge.draw(); drawHistory();
 });
 
 const es = new EventSource('events');
