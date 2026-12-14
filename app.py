@@ -22,6 +22,8 @@ from pathlib import Path
 
 import psutil
 
+import ports
+
 PORT = int(os.environ.get("PORT", "8090"))
 DISK_PATH = os.environ.get("DISK_PATH", "/")
 INTERVAL = float(os.environ.get("INTERVAL", "1"))
@@ -202,6 +204,8 @@ class Handler(BaseHTTPRequestHandler):
                 _cond.wait_for(lambda: _latest is not None, timeout=5)
                 data = _latest
             self._send(200, "application/json", json.dumps(data).encode())
+        elif path == "/api/ports":
+            self._send(200, "application/json", json.dumps(ports.snapshot(PORT)).encode())
         elif path == "/api/history":
             query = self.path.partition("?")[2]
             key = dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("range", "24h")

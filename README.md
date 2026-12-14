@@ -21,6 +21,26 @@ Endpoints:
 | `/events`    | fluxo em tempo real (SSE)           |
 | `/api/stats` | a leitura mais recente, em JSON     |
 | `/api/history?range=24h` | histórico (`1h`, `6h`, `24h`, `7d`, `30d`) |
+| `/api/ports` | portas em uso e quem as usa, em JSON |
+
+## Portas em uso
+
+A seção "Portas em uso" lista o que está escutando no servidor (TCP) ou aberto (UDP), com o serviço dono de cada porta e se ela está exposta à rede (`0.0.0.0`, `::` ou IP da rede) ou só local (`127.0.0.1`).
+
+Como o dono é descoberto, em ordem:
+
+1. **Container Docker**: pelo nome, via API do Docker (socket montado em somente leitura no compose). Funciona também quando o dono do socket é o `docker-proxy`.
+2. **Unidade systemd ou processo** (ex.: `ssh.service`): só com a opção abaixo ligada.
+3. **"(provável)"**: sem ver o processo, deduz pelo número da porta (22 = ssh, 53 = dns…). É palpite, e vem marcado.
+4. **desconhecido**.
+
+Para isso o monitor roda com `network_mode: host` (precisa enxergar a rede do servidor), então a porta do painel passa a ser a do `PORT`, sem bloco `ports:`.
+
+**Atenção:** montar o `docker.sock` dá ao container acesso à API do Docker, e `:ro` **não** restringe a API. Se não quiser isso, remova a linha do socket: as portas aparecem do mesmo jeito, mas containers saem como `docker-proxy`.
+
+### Identificar processos do host (opcional)
+
+Para mostrar `sshd`, `ssh.service` etc., o container precisa ler `/proc` dos processos do servidor. Descomente no `docker-compose.yml` as três linhas `pid: host`, `cap_add: [SYS_PTRACE]` e `security_opt: ['apparmor=unconfined']`. Isso **reduz o isolamento do container** (o AppArmor padrão do Docker bloqueia essa leitura), então só ligue se for aceitável no seu servidor.
 
 ## Histórico
 

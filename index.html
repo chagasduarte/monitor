@@ -75,6 +75,21 @@
   .chart .sub { display: flex; justify-content: space-between; }
   .chart .sub b { color: var(--text); font-weight: 600; }
 
+  /* portas */
+  .ports { margin-top: 32px; }
+  .ports-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .ports-head h2 { font-size: 16px; font-weight: 600; margin: 0; }
+  .ports-sum { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; margin: -4px 0 12px; }
+  .ports .tablewrap { max-height: 420px; margin-top: 0; }
+  .ports td.port { font-weight: 600; }
+  .ports td.svc { text-align: left; white-space: normal; min-width: 150px; }
+  .ports td.svc small { display: block; color: var(--muted); font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ports th, .ports td { text-align: left; }
+  .ports td:nth-child(5) { white-space: normal; min-width: 90px; }
+  .chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+  .chip.net { color: var(--text); border-color: var(--muted); font-weight: 600; }
+  .ports-msg { font-size: 13px; color: var(--muted); padding: 16px; }
+
   details { margin-top: 16px; }
   summary { cursor: pointer; font-size: 13px; color: var(--muted); width: fit-content; }
   .tablewrap { max-height: 280px; overflow: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
@@ -139,6 +154,23 @@
       <canvas class="plot" tabindex="0" role="img" aria-label="Armazenamento, últimos 2 minutos"></canvas>
       <div class="sub" data-sub></div>
     </article>
+  </section>
+
+  <section class="ports">
+    <div class="ports-head">
+      <h2>Portas em uso</h2>
+      <div class="ranges" id="proto-filter">
+        <button data-p="all" class="on">Todas</button><button data-p="tcp">TCP</button><button data-p="udp">UDP</button><button data-p="net">Expostas na rede</button>
+      </div>
+    </div>
+    <div class="ports-sum" id="ports-sum"></div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Porta</th><th>Protocolo</th><th>Serviço</th><th>Acesso</th><th>Escutando em</th><th>Processo</th></tr></thead>
+        <tbody id="ports-rows"></tbody>
+      </table>
+      <div class="ports-msg" id="ports-msg" hidden></div>
+    </div>
   </section>
 
   <section class="hist">
@@ -520,6 +552,58 @@ function setStatus(on) {
   el.className = 'status ' + (on ? 'live' : 'off');
   document.getElementById('status-text').textContent = on ? 'ao vivo' : 'desconectado, tentando de novo…';
 }
+
+/* ---------- portas em uso ---------- */
+let portsData = null, portsFilter = 'all';
+const KIND = { container: 'container', service: 'serviço systemd', process: 'processo', self: 'este painel', guess: '', unknown: '' };
+
+function drawPorts() {
+  const rows = document.getElementById('ports-rows'), msg = document.getElementById('ports-msg'), sum = document.getElementById('ports-sum');
+  rows.replaceChildren();
+  if (!portsData) return;
+  if (portsData.error) { msg.textContent = portsData.error; msg.hidden = false; sum.textContent = ''; return; }
+
+  const all = portsData.ports;
+  const tcp = all.filter((p) => p.proto === 'tcp');
+  sum.textContent = `${tcp.length} portas TCP em escuta (${tcp.filter((p) => p.exposed).length} expostas na rede) · ${all.length - tcp.length} UDP abertas`
+    + (portsData.docker ? '' : ' · sem acesso ao Docker: containers aparecem como docker-proxy');
+
+  const list = all.filter((p) => portsFilter === 'all' || (portsFilter === 'net' ? p.exposed : p.proto === portsFilter));
+  msg.hidden = list.length > 0;
+  msg.textContent = 'Nenhuma porta neste filtro.';
+
+  const cell = (tr, text, cls) => { const td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; tr.append(td); return td; };
+  for (const p of list) {
+    const tr = document.createElement('tr');
+    cell(tr, p.port, 'port');
+    cell(tr, p.proto.toUpperCase());
+    const svc = cell(tr, p.service, 'svc');
+    const note = [KIND[p.kind], p.detail].filter(Boolean).join(' · ');
+    if (note) { const sm = document.createElement('small'); sm.textContent = note; sm.title = note; svc.append(sm); }
+    const acc = document.createElement('td'), chip = document.createElement('span');
+    chip.className = 'chip' + (p.exposed ? ' net' : ''); chip.textContent = p.exposed ? 'rede' : 'só local';
+    acc.append(chip); tr.append(acc);
+    cell(tr, p.addrs.join(', '));
+    cell(tr, p.process ? p.process + (p.pid ? ` (${p.pid})` : '') : '—');
+    rows.append(tr);
+  }
+}
+
+async function loadPorts() {
+  try {
+    const r = await fetch('api/ports');
+    if (r.ok) { portsData = await r.json(); drawPorts(); }
+  } catch (_) { /* servidor fora do ar; tenta no próximo ciclo */ }
+}
+
+document.getElementById('proto-filter').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  portsFilter = b.dataset.p;
+  document.querySelectorAll('#proto-filter button').forEach((x) => x.classList.toggle('on', x === b));
+  drawPorts();
+});
+loadPorts();
+setInterval(loadPorts, 10000);
 
 /* ---------- histórico ---------- */
 let range = '24h', histData = null;

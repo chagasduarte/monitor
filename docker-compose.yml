@@ -3,9 +3,15 @@ services:
     image: ghcr.io/chagasduarte/monitor:latest   # publicada pelo GitHub Actions a cada push na main
     build: .                                     # para testar local: docker compose up --build
     container_name: monitor
-    ports:
-      - '8090:8090'          # servidor:container (troque o da esquerda se 8090 estiver ocupada)
+    # Para enxergar as portas do servidor (e não só as do container):
+    network_mode: host       # usa a rede do servidor; a porta é a do PORT abaixo (sem bloco "ports")
+    # OPCIONAL - mostrar o nome do processo/serviço dono de portas que não são de containers (sshd, etc.).
+    # Exige afrouxar o isolamento do container; leia o README (Identificar processos do host) antes de ligar:
+    # pid: host
+    # cap_add: [SYS_PTRACE]
+    # security_opt: ['apparmor=unconfined']
     environment:
+      - PORT=8090            # troque se a 8090 estiver ocupada
       - DISK_PATH=/host      # mede o disco do servidor, não o do container
       - DB_PATH=/data/monitor.db
       - RETENTION_DAYS=30    # quantos dias de histórico manter
@@ -13,6 +19,7 @@ services:
       - '/:/host:ro'         # disco do servidor montado só para leitura
       - './data:/data'       # histórico fica aqui, sobrevive a atualizações
       - '/etc/hostname:/etc/host_hostname:ro'
+      - '/var/run/docker.sock:/var/run/docker.sock:ro'   # opcional: mostra o nome dos containers que usam cada porta
     labels:
       - com.centurylinklabs.watchtower.enable=true
     restart: unless-stopped
