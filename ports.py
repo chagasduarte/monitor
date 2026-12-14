@@ -103,13 +103,14 @@ def describe(proto, port, pid, containers, published, own_port=None):
             pass
         cid, unit = cgroup_info(pid)
 
+    if proto == "tcp" and port == own_port and (not pid or pid == os.getpid()):
+        return {"service": "monitor", "kind": "self", "process": proc or "", "detail": ""}
     hit = published.get((proto, port))
     if hit and (proc == "docker-proxy" or not pid):
         c, private = hit      # porta publicada com -p: o Docker sabe o dono, mesmo sem ver o processo
         return {"service": c["name"], "kind": "container", "process": proc or "",
                 "detail": f'{c["image"]} · porta {private} dentro do container'}
-    if not pid and proto == "tcp" and port == own_port:
-        return {"service": "monitor", "kind": "self", "process": "", "detail": ""}
+
     if cid:
         c = (containers or {}).get(cid)
         if c:
